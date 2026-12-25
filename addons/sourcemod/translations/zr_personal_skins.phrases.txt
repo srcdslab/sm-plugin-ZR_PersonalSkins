@@ -32,4 +32,38 @@
 		"zho"		"你沒有個人皮膚。"
 		"cze"		"Nemáš osobní skin."
 	}
+	"Skin Ready"
+	{
+		"#format"	"{1:s}"
+		"en"		"Your skin {olive}{1}{default} is active. Change it with {green}!zclass{default}."
+		"fr"		"Votre skin {olive}{1}{default} est actif. Changez-le avec {green}!zclass{default}."
+		"ru"		"Ваш скин {olive}{1}{default} активен. Сменить его можно через {green}!zclass{default}."
+		"es"		"Tu skin {olive}{1}{default} está activo. Cámbialo con {green}!zclass{default}."
+		"de"		"Dein Skin {olive}{1}{default} ist aktiv. Ändere ihn mit {green}!zclass{default}."
+		"pt"		"Sua skin {olive}{1}{default} está ativa. Troque com {green}!zclass{default}."
+		"chi"		"你的皮肤 {olive}{1}{default} 已启用。使用 {green}!zclass{default} 更换。"
+		"pl"		"Twój skin {olive}{1}{default} jest aktywny. Zmienisz go przez {green}!zclass{default}."
+		"tr"		"{olive}{1}{default} skin'in etkin. {green}!zclass{default} ile değiştirebilirsin."
+		"it"		"La tua skin {olive}{1}{default} è attiva. Cambiala con {green}!zclass{default}."
+		"ua"		"Ваш скін {olive}{1}{default} активний. Змінити його можна через {green}!zclass{default}."
+		"zho"		"你的皮膚 {olive}{1}{default} 已啟用。使用 {green}!zclass{default} 更換。"
+		"cze"		"Tvůj skin {olive}{1}{default} je aktivní. Změníš ho přes {green}!zclass{default}."
+	}
+	"Skin Next Map"
+	{
+		"#format"	"{1:s}"
+		"en"		"Your skin {olive}{1}{default} will be active on the next map."
+		"fr"		"Votre skin {olive}{1}{default} sera actif sur la prochaine map."
+		"ru"		"Ваш скин {olive}{1}{default} станет активен на следующей карте."
+		"es"		"Tu skin {olive}{1}{default} estará activo en el próximo mapa."
+		"de"		"Dein Skin {olive}{1}{default} ist ab der nächsten Map aktiv."
+		"pt"		"Sua skin {olive}{1}{default} estará ativa no próximo mapa."
+		"chi"		"你的皮肤 {olive}{1}{default} 将在下一张地图启用。"
+		"pl"		"Twój skin {olive}{1}{default} będzie aktywny na następnej mapie."
+		"tr"		"{olive}{1}{default} skin'in bir sonraki haritada etkin olacak."
+		"it"		"La tua skin {olive}{1}{default} sarà attiva nella prossima mappa."
+		"ua"		"Ваш скін {olive}{1}{default} стане активним на наступній карті."
+		"zho"		"你的皮膚 {olive}{1}{default} 將在下一張地圖啟用。"
+		"cze"		"Tvůj skin {olive}{1}{default} bude aktivní na příští mapě."
+	}
 }
