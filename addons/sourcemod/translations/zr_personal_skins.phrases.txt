@@ -49,6 +49,23 @@
 		"zho"		"你的皮膚 {olive}{1}{default} 已啟用。使用 {green}!zclass{default} 更換。"
 		"cze"		"Tvůj skin {olive}{1}{default} je aktivní. Změníš ho přes {green}!zclass{default}."
 	}
+	"Skin Next Spawn"
+	{
+		"#format"	"{1:s}"
+		"en"		"Your skin {olive}{1}{default} is ready: you will wear it from your next spawn."
+		"fr"		"Votre skin {olive}{1}{default} est prêt : vous le porterez dès votre prochain spawn."
+		"ru"		"Ваш скин {olive}{1}{default} готов: вы получите его при следующем возрождении."
+		"es"		"Tu skin {olive}{1}{default} está listo: lo llevarás en tu próxima aparición."
+		"de"		"Dein Skin {olive}{1}{default} ist bereit: Du trägst ihn ab dem nächsten Spawn."
+		"pt"		"Sua skin {olive}{1}{default} está pronta: você a usará no próximo spawn."
+		"chi"		"你的皮肤 {olive}{1}{default} 已就绪，下次重生时启用。"
+		"pl"		"Twój skin {olive}{1}{default} jest gotowy: założysz go przy następnym odrodzeniu."
+		"tr"		"{olive}{1}{default} skin'in hazır: bir sonraki doğuşunda giyeceksin."
+		"it"		"La tua skin {olive}{1}{default} è pronta: la indosserai dal prossimo spawn."
+		"ua"		"Ваш скін {olive}{1}{default} готовий: ви отримаєте його після наступного відродження."
+		"zho"		"你的皮膚 {olive}{1}{default} 已就緒，下次重生時啟用。"
+		"cze"		"Tvůj skin {olive}{1}{default} je připraven: budeš ho mít od příštího spawnu."
+	}
 	"Skin Next Map"
 	{
 		"#format"	"{1:s}"

@@ -16,7 +16,9 @@
 #define DB_TABLE				"zr_personal_skins"
 #define DB_CACHE_FILE			"data/zr_personal_skins_db.cache"
 #define DB_CACHE_VERSION		1
+#define DB_CACHE_END			0x534B494E	// Last value of the file: without it the file was cut
 #define DB_RETRY_DELAY			60.0
+#define DB_RETRY_DELAY_MAX		900.0
 #define MAX_SKIN_FILES_LENGTH	6144
 #define MANUAL_REFRESH_DELAY	10.0
 
@@ -94,6 +96,7 @@ ArrayList g_arDatabaseFiles;	// Same index: the files players download, one per 
 StringMap g_smModelStates;		// Model path -> ModelState, for the current map
 Handle g_hRetryTimer;
 bool g_bConnecting;
+int g_iDatabaseFailures;		// In a row
 bool g_bDatabaseLoaded;
 bool g_bClientSeen;				// A player connected on this map: too late to add downloads
 float g_fLastManualRefresh;
@@ -386,12 +389,6 @@ public Action Command_Reload(int client, int args)
 
 	ZR_OnClassLoaded();
 
-	for (int i = 1; i <= MaxClients; i++)
-	{
-		if (IsClientInGame(i) && IsClientAuthorized(i))
-			LoadClientSkins(i);
-	}
-
 	CReplyToCommand(client, "{green}[ZR] {default}%t", "Skins Reloaded");
 	LogAction(-1, -1, "[ZR-PersonalSkin] %L Reloaded the Personal-Skin List.", client);
 	return Plugin_Handled;
@@ -551,6 +548,7 @@ public void OnDatabaseConVarChange(ConVar convar, const char[] oldValue, const c
 	delete g_hDatabase;
 	ResetDatabaseSkins();
 	g_bDatabaseLoaded = false;
+	g_iDatabaseFailures = 0;
 }
 
 void ResetDatabaseSkins()
@@ -563,7 +561,10 @@ void ResetDatabaseSkins()
 
 public Action Timer_RefreshDatabase(Handle timer)
 {
-	LoadDatabaseSkins();
+	// While the database is down, the retry timer decides
+	if (g_hRetryTimer == null)
+		LoadDatabaseSkins();
+
 	return Plugin_Continue;
 }
 
@@ -574,10 +575,25 @@ public Action Timer_RetryDatabase(Handle timer)
 	return Plugin_Stop;
 }
 
-void RetryDatabaseLater()
+// Each try can hold SourceMod's only database thread until it times out: wait longer after every failure.
+// Only the first one is logged.
+void OnDatabaseFailure(const char[] format, any ...)
 {
-	if (g_hRetryTimer == null)
-		g_hRetryTimer = CreateTimer(DB_RETRY_DELAY, Timer_RetryDatabase);
+	if (!g_iDatabaseFailures++)
+	{
+		char message[512];
+		VFormat(message, sizeof(message), format, 2);
+		LogError("[ZR-Personal Skins] %s (will keep trying)", message);
+	}
+
+	if (g_hRetryTimer != null)
+		return;
+
+	float delay = DB_RETRY_DELAY;
+	for (int i = 1; i < g_iDatabaseFailures && delay < DB_RETRY_DELAY_MAX; i++)
+		delay *= 2.0;
+
+	g_hRetryTimer = CreateTimer(delay < DB_RETRY_DELAY_MAX ? delay : DB_RETRY_DELAY_MAX, Timer_RetryDatabase);
 }
 
 // Connects if needed, then reads the table
@@ -632,8 +648,7 @@ public void OnDatabaseConnected(Database db, const char[] error, DataPack pack)
 
 	if (db == null)
 	{
-		LogError("[ZR-Personal Skins] Could not connect to database \"%s\": %s", section, error);
-		RetryDatabaseLater();
+		OnDatabaseFailure("Could not connect to database \"%s\": %s", section, error);
 		return;
 	}
 
@@ -665,7 +680,7 @@ public void OnDatabaseConnected(Database db, const char[] error, DataPack pack)
 public void OnDatabaseTableCreated(Database db, DBResultSet results, const char[] error, any data)
 {
 	// The user may not be allowed to create tables: the site can have done it
-	if (results == null)
+	if (results == null && !g_iDatabaseFailures)
 		LogError("[ZR-Personal Skins] Could not create table %s: %s", DB_TABLE, error);
 
 	if (g_hDatabase != null)
@@ -690,10 +705,15 @@ public void OnDatabaseSkinsLoaded(Database db, DBResultSet results, const char[]
 	// The skins already known stay in use until a query works again
 	if (results == null)
 	{
-		LogError("[ZR-Personal Skins] Could not read table %s: %s", DB_TABLE, error);
+		OnDatabaseFailure("Could not read table %s: %s", DB_TABLE, error);
 		delete g_hDatabase;
-		RetryDatabaseLater();
 		return;
+	}
+
+	if (g_iDatabaseFailures)
+	{
+		LogMessage("The database works again after %d failed tries", g_iDatabaseFailures);
+		g_iDatabaseFailures = 0;
 	}
 
 	ArrayList previous = g_arDatabaseSkins;
@@ -715,7 +735,11 @@ public void OnDatabaseSkinsLoaded(Database db, DBResultSet results, const char[]
 
 		if (results.FetchSize(5) >= sizeof(files))
 		{
-			LogError("[ZR-Personal Skins] Skin #%d: the list of files is too long", skin.id);
+			if (!g_smModelStates.ContainsKey(skin.model))
+			{
+				LogError("[ZR-Personal Skins] Skin #%d: the list of files is too long", skin.id);
+				g_smModelStates.SetValue(skin.model, ModelState_Unusable);
+			}
 			continue;
 		}
 		results.FetchString(5, files, sizeof(files));
@@ -754,13 +778,15 @@ public void OnDatabaseSkinsLoaded(Database db, DBResultSet results, const char[]
 // the first player connects, and the skins still work while the database is down
 void SaveDatabaseCache()
 {
-	char path[PLATFORM_MAX_PATH], section[64];
+	char path[PLATFORM_MAX_PATH], temporary[PLATFORM_MAX_PATH], section[64];
 	BuildPath(Path_SM, path, sizeof(path), DB_CACHE_FILE);
+	FormatEx(temporary, sizeof(temporary), "%s.tmp", path);
 
-	File file = OpenFile(path, "wb");
+	// Written next to the good copy, which is replaced only when the new one is complete
+	File file = OpenFile(temporary, "wb");
 	if (file == null)
 	{
-		LogError("[ZR-Personal Skins] Could not write '%s'", path);
+		LogError("[ZR-Personal Skins] Could not write '%s'", temporary);
 		return;
 	}
 
@@ -787,12 +813,18 @@ void SaveDatabaseCache()
 		file.WriteString(files, true);
 	}
 
+	bool complete = file.WriteInt32(DB_CACHE_END) && file.Flush();
 	delete file;
+
+	// Windows doesn't rename over an existing file
+	if (!complete || (!RenameFile(path, temporary) && (!DeleteFile(path) || !RenameFile(path, temporary))))
+		LogError("[ZR-Personal Skins] Could not write '%s'", path);
 }
 
 void LoadDatabaseCache()
 {
-	char path[PLATFORM_MAX_PATH], section[64], cached[64];
+	// One byte more than what is written: a string that fills its buffer is read without its end
+	char path[PLATFORM_MAX_PATH], section[64], cached[65];
 	BuildPath(Path_SM, path, sizeof(path), DB_CACHE_FILE);
 
 	g_cvDatabase.GetString(section, sizeof(section));
@@ -812,23 +844,40 @@ void LoadDatabaseCache()
 		return;
 	}
 
-	static char files[MAX_SKIN_FILES_LENGTH];
+	static char files[MAX_SKIN_FILES_LENGTH + 1];
+	char name[sizeof(DatabaseSkin::name) + 1], model[sizeof(DatabaseSkin::model) + 1];
+	bool complete = true;
 
-	for (int i = 0; i < count; i++)
+	for (int i = 0; complete && i < count; i++)
 	{
 		DatabaseSkin skin;
 		if (!file.ReadInt32(skin.id) || !file.ReadInt32(skin.accountId) || !file.ReadInt32(skin.team)
 			|| !file.ReadInt32(skin.expires) || !file.ReadInt32(skin.deliveredAt)
-			|| file.ReadString(skin.name, sizeof(DatabaseSkin::name)) == -1
-			|| file.ReadString(skin.model, sizeof(DatabaseSkin::model)) == -1
+			|| file.ReadString(name, sizeof(name)) == -1
+			|| file.ReadString(model, sizeof(model)) == -1
 			|| file.ReadString(files, sizeof(files)) == -1)
+		{
+			complete = false;
 			break;
+		}
 
+		strcopy(skin.name, sizeof(DatabaseSkin::name), name);
+		strcopy(skin.model, sizeof(DatabaseSkin::model), model);
 		g_arDatabaseSkins.PushArray(skin, sizeof(skin));
 		g_arDatabaseFiles.PushString(files);
 	}
 
+	int end;
+	complete = complete && file.ReadInt32(end) && end == DB_CACHE_END;
 	delete file;
+
+	if (!complete)
+	{
+		LogError("[ZR-Personal Skins] '%s' is incomplete, waiting for the database", path);
+		ResetDatabaseSkins();
+		return;
+	}
+
 	g_bDatabaseLoaded = true;
 	RegisterDatabaseModels();
 }
@@ -968,10 +1017,11 @@ void DeliverDatabaseSkin(int client, int id, int team)
 	skin.deliveredAt = GetTime();
 	g_arDatabaseSkins.SetArray(index, skin, sizeof(skin));
 
-	if (g_cvAutoSelect.BoolValue)
-		SelectPersonalClass(client, team);
+	// A class of the other team is worn as soon as the player changes side
+	bool nextSpawn = g_cvAutoSelect.BoolValue && SelectPersonalClass(client, team)
+		&& ZR_IsClientZombie(client) == (team == ZR_CLASS_TEAM_ZOMBIES);
 
-	CPrintToChat(client, "{green}[ZR] {default}%t", "Skin Ready", skin.name);
+	CPrintToChat(client, "{green}[ZR] {default}%t", nextSpawn ? "Skin Next Spawn" : "Skin Ready", skin.name);
 	LogMessage("Delivered skin #%d \"%s\" to %L", skin.id, skin.name, client);
 
 	SaveDelivery(skin);
@@ -993,8 +1043,9 @@ public void OnDeliverySaved(Database db, DBResultSet results, const char[] error
 		LogError("[ZR-Personal Skins] Could not save a delivery: %s", error);
 }
 
-// Selects the first class of the team that shows the personal model, unless the player already uses one
-void SelectPersonalClass(int client, int team)
+// Selects the first class of the team that shows the personal model, unless the player already uses one.
+// Returns true when ZR only changes the class at the next spawn.
+bool SelectPersonalClass(int client, int team)
 {
 	int selected = team == ZR_CLASS_TEAM_ZOMBIES ? ZR_GetZombieClass(client) : ZR_GetHumanClass(client);
 	int personal = -1;
@@ -1008,14 +1059,13 @@ void SelectPersonalClass(int client, int team)
 			continue;
 
 		if (class.index == selected)
-			return;
+			return false;
 
 		if (personal == -1)
 			personal = class.index;
 	}
 
-	if (personal != -1)
-		ZR_SelectClientClass(client, personal);
+	return personal != -1 && ZR_SelectClientClass(client, personal) == ClassSelected_NextSpawn;
 }
 
 ModelState GetModelState(const char[] model)
@@ -1034,15 +1084,17 @@ void RegisterDatabaseModels()
 		DatabaseSkin skin;
 		g_arDatabaseSkins.GetArray(i, skin, sizeof(skin));
 
-		if (g_smModelStates.ContainsKey(skin.model))
+		// Missing files may have been added since: looked at again, without another error
+		bool known = g_smModelStates.ContainsKey(skin.model);
+		if (known && GetModelState(skin.model) != ModelState_Unusable)
 			continue;
 
 		g_arDatabaseFiles.GetString(i, files, sizeof(files));
-		g_smModelStates.SetValue(skin.model, RegisterModel(skin, files));
+		g_smModelStates.SetValue(skin.model, RegisterModel(skin, files, !known));
 	}
 }
 
-ModelState RegisterModel(DatabaseSkin skin, const char[] files)
+ModelState RegisterModel(DatabaseSkin skin, const char[] files, bool logErrors)
 {
 	ArrayList list = new ArrayList(ByteCountToCells(PLATFORM_MAX_PATH));
 	ModelState state = ModelState_Ready;
@@ -1067,7 +1119,8 @@ ModelState RegisterModel(DatabaseSkin skin, const char[] files)
 
 		if (!IsSkinFile(file) || !FileExists(file, true))
 		{
-			LogError("[ZR-Personal Skins] Skin #%d \"%s\": file '%s' is missing on the server", skin.id, skin.name, file);
+			if (logErrors)
+				LogError("[ZR-Personal Skins] Skin #%d \"%s\": file '%s' is missing on the server", skin.id, skin.name, file);
 			state = ModelState_Unusable;
 			break;
 		}
@@ -1080,7 +1133,8 @@ ModelState RegisterModel(DatabaseSkin skin, const char[] files)
 
 	if (state != ModelState_Unusable && (!IsModelFile(skin.model) || list.FindString(skin.model) == -1))
 	{
-		LogError("[ZR-Personal Skins] Skin #%d \"%s\": model '%s' is not in its list of files", skin.id, skin.name, skin.model);
+		if (logErrors)
+			LogError("[ZR-Personal Skins] Skin #%d \"%s\": model '%s' is not in its list of files", skin.id, skin.name, skin.model);
 		state = ModelState_Unusable;
 	}
 
