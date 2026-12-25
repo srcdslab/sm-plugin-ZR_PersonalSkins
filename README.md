@@ -78,6 +78,8 @@ The plugin creates the table `zr_personal_skins` when it is missing:
   with `zr_pskins_refresh` (root, or RCON from the website).
 - The files must be on the server and on its FastDL. The plugin adds them to the downloads itself, the
   downloads list file is not needed. A skin with a missing file is skipped and logged.
+- The downloads table of the engine holds 8192 files, shared with every other plugin. The skins of the database
+  add at most `zr_personalskins_max_downloads` (4096) files, oldest skin first: the others are skipped and logged.
 - Players only download files when they join or when the map changes. A model that is new to the server is
   therefore active on the next map, and its owner is told so. A model already in the downloads of the
   current map is active right away.
