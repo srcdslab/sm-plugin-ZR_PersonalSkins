@@ -31,6 +31,7 @@ ConVar g_cvOverrideMethod;
 ConVar g_cvDatabase;
 ConVar g_cvRefreshInterval;
 ConVar g_cvAutoSelect;
+ConVar g_cvMaxDownloads;
 
 // Classes management
 ArrayList g_arClasses;
@@ -85,6 +86,7 @@ enum struct DatabaseSkin
 enum ModelState
 {
 	ModelState_Unusable,	// Files missing on the server or invalid path
+	ModelState_NoRoom,		// The downloads table has no room left for its files on this map
 	ModelState_NextMap,		// Players in game don't have the files: they get them on the next map change
 	ModelState_Ready
 }
@@ -99,6 +101,7 @@ bool g_bConnecting;
 int g_iDatabaseFailures;		// In a row
 bool g_bDatabaseLoaded;
 bool g_bClientSeen;				// A player connected on this map: too late to add downloads
+int g_iDownloadsAdded;			// Files added to the downloads table on this map
 float g_fLastManualRefresh;
 
 // File paths
@@ -141,6 +144,7 @@ public void OnPluginStart()
 	g_cvDatabase = CreateConVar("zr_personalskins_database", "", "Section of databases.cfg to also read personal skins from (table zr_personal_skins). Empty = only use the skinslist file", FCVAR_NONE);
 	g_cvRefreshInterval = CreateConVar("zr_personalskins_refresh_interval", "300", "Seconds between two reads of the database during a map (0 = only on map start and with zr_pskins_refresh)", _, true, 0.0);
 	g_cvAutoSelect = CreateConVar("zr_personalskins_autoselect", "1", "Select the personal class for the player the first time a skin of the database is delivered", _, true, 0.0, true, 1.0);
+	g_cvMaxDownloads = CreateConVar("zr_personalskins_max_downloads", "4096", "Most files the skins of the database can add to the downloads table, which every plugin shares and which holds 8192 files. The oldest skins go first", _, true, 0.0);
 
 	ResetDatabaseSkins();
 	g_smModelStates = new StringMap();
@@ -173,6 +177,7 @@ public void OnMapStart()
 	// Before anyone connects to the new map: every known skin becomes a download
 	delete g_smModelStates;
 	g_smModelStates = new StringMap();
+	g_iDownloadsAdded = 0;
 	RegisterDatabaseModels();
 }
 
@@ -1025,6 +1030,9 @@ void DeliverDatabaseSkin(int client, int id, int team)
 	LogMessage("Delivered skin #%d \"%s\" to %L", skin.id, skin.name, client);
 
 	SaveDelivery(skin);
+
+	// Without this, a restart while the database is down would deliver it again
+	SaveDatabaseCache();
 }
 
 void SaveDelivery(DatabaseSkin skin)
@@ -1078,6 +1086,7 @@ ModelState GetModelState(const char[] model)
 void RegisterDatabaseModels()
 {
 	static char files[MAX_SKIN_FILES_LENGTH];
+	int noRoom;
 
 	for (int i = 0; i < g_arDatabaseSkins.Length; i++)
 	{
@@ -1090,15 +1099,22 @@ void RegisterDatabaseModels()
 			continue;
 
 		g_arDatabaseFiles.GetString(i, files, sizeof(files));
-		g_smModelStates.SetValue(skin.model, RegisterModel(skin, files, !known));
+		ModelState state = RegisterModel(skin, files, !known);
+		g_smModelStates.SetValue(skin.model, state);
+
+		if (state == ModelState_NoRoom)
+			noRoom++;
 	}
+
+	if (noRoom)
+		LogError("[ZR-Personal Skins] No room in the downloads table for %d models (%d files already added, see zr_personalskins_max_downloads): they can't be worn on this map", noRoom, g_iDownloadsAdded);
 }
 
 ModelState RegisterModel(DatabaseSkin skin, const char[] files, bool logErrors)
 {
 	ArrayList list = new ArrayList(ByteCountToCells(PLATFORM_MAX_PATH));
 	ModelState state = ModelState_Ready;
-	bool listed = true;
+	int missing;	// Files not in the downloads table yet
 	int downloads = FindStringTable("downloadables");
 	char file[PLATFORM_MAX_PATH];
 
@@ -1120,13 +1136,13 @@ ModelState RegisterModel(DatabaseSkin skin, const char[] files, bool logErrors)
 		if (!IsSkinFile(file) || !FileExists(file, true))
 		{
 			if (logErrors)
-				LogError("[ZR-Personal Skins] Skin #%d \"%s\": file '%s' is missing on the server", skin.id, skin.name, file);
+				LogError("[ZR-Personal Skins] Skin #%d \"%s\": file '%s' is missing on the server or not allowed", skin.id, skin.name, file);
 			state = ModelState_Unusable;
 			break;
 		}
 
-		if (listed && FindStringIndex(downloads, file) == INVALID_STRING_INDEX)
-			listed = false;
+		if (FindStringIndex(downloads, file) == INVALID_STRING_INDEX)
+			missing++;
 
 		list.PushString(file);
 	}
@@ -1139,12 +1155,17 @@ ModelState RegisterModel(DatabaseSkin skin, const char[] files, bool logErrors)
 	}
 
 	// Players only download files when they connect or when the map changes
-	if (state == ModelState_Ready && !listed)
+	if (state == ModelState_Ready && missing)
 	{
 		if (g_bClientSeen)
 			state = ModelState_NextMap;
+		// All its files or none: the engine only prints a warning when the table is full
+		else if (g_iDownloadsAdded + missing > g_cvMaxDownloads.IntValue
+			|| GetStringTableNumStrings(downloads) + missing > GetStringTableMaxStrings(downloads))
+			state = ModelState_NoRoom;
 		else
 		{
+			g_iDownloadsAdded += missing;
 			for (int i = 0; i < list.Length; i++)
 			{
 				list.GetString(i, file, sizeof(file));
@@ -1168,7 +1189,7 @@ bool IsSkinFile(const char[] file)
 		return false;
 
 	if (strncmp(file, "models/", 7) == 0)
-		return StrEqual(file[dot], ".mdl") || StrEqual(file[dot], ".vvd") || StrEqual(file[dot], ".vtx") || StrEqual(file[dot], ".phy");
+		return StrEqual(file[dot], ".mdl") || StrEqual(file[dot], ".vvd") || StrEqual(file[dot], ".vtx") || StrEqual(file[dot], ".phy") || StrEqual(file[dot], ".ani");
 
 	if (strncmp(file, "materials/", 10) == 0)
 		return StrEqual(file[dot], ".vmt") || StrEqual(file[dot], ".vtf");
